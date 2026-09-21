@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -16,6 +17,11 @@ import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import { NexaColors, useNexaTheme } from "../constants/NexaTheme";
 
 type Frequency = "daily" | "every2" | "every3" | "weekly";
+
+type GrowthAreaOption = {
+  name: string;
+  emoji: string;
+};
 
 type Habit = {
   id: number;
@@ -102,7 +108,7 @@ const DEFAULT_GROWTH_AREA_EMOJIS: Record<string, string> = {
   "Personal Goals": "🎯",
 };
 
-const PERIOD_OPTIONS = [7, 14, 30, 60, 90];
+const PERIOD_OPTIONS = [7, 14, 15, 30, 60, 90];
 
 const CELL_WIDTH = 76;
 const HABIT_WIDTH = 180;
@@ -369,7 +375,7 @@ export default function HabitsScreen() {
   const [showAddHabit, setShowAddHabit] = useState(false);
 
   const [newHabit, setNewHabit] = useState("");
-  const [growthAreas, setGrowthAreas] = useState<string[]>([]);
+  const [growthAreas, setGrowthAreas] = useState<GrowthAreaOption[]>([]);
   const [selectedGrowthArea, setSelectedGrowthArea] = useState("");
   const [customEmoji, setCustomEmoji] = useState("");
 
@@ -392,6 +398,69 @@ export default function HabitsScreen() {
   const headerRef = useRef<ScrollView>(null);
 
   const habitColumnRef = useRef<ScrollView>(null);
+
+  const loadGrowthAreas = useCallback(async () => {
+    try {
+      const savedGrowthAreas = await AsyncStorage.getItem(
+        GROWTH_AREAS_STORAGE_KEY,
+      );
+
+      if (!savedGrowthAreas) {
+        setGrowthAreas([]);
+        setSelectedGrowthArea("");
+        return;
+      }
+
+      const parsedGrowthAreas = JSON.parse(savedGrowthAreas);
+
+      if (!Array.isArray(parsedGrowthAreas)) {
+        setGrowthAreas([]);
+        setSelectedGrowthArea("");
+        return;
+      }
+
+      const options = parsedGrowthAreas
+        .map((area): GrowthAreaOption | null => {
+          if (typeof area === "string") {
+            return {
+              name: area,
+              emoji: DEFAULT_GROWTH_AREA_EMOJIS[area] || "✨",
+            };
+          }
+
+          if (typeof area?.name === "string" && area.name.trim()) {
+            return {
+              name: area.name.trim(),
+              emoji:
+                typeof area?.emoji === "string" && area.emoji.trim()
+                  ? area.emoji
+                  : DEFAULT_GROWTH_AREA_EMOJIS[area.name] || "✨",
+            };
+          }
+
+          return null;
+        })
+        .filter((area): area is GrowthAreaOption => Boolean(area));
+
+      setGrowthAreas(options);
+
+      setSelectedGrowthArea((current) => {
+        if (current && options.some((area) => area.name === current)) {
+          return current;
+        }
+
+        return options[0]?.name || "";
+      });
+    } catch (error) {
+      console.log("Growth area refresh error:", error);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadGrowthAreas();
+    }, [loadGrowthAreas]),
+  );
 
   /*
    * =========================
@@ -433,32 +502,7 @@ export default function HabitsScreen() {
           setCompletionHistory({});
         }
 
-        const savedGrowthAreas = await AsyncStorage.getItem(
-          GROWTH_AREAS_STORAGE_KEY,
-        );
-
-        if (savedGrowthAreas) {
-          try {
-            const parsedGrowthAreas = JSON.parse(savedGrowthAreas);
-            if (Array.isArray(parsedGrowthAreas)) {
-              const names = parsedGrowthAreas
-                .map((area) =>
-                  typeof area === "string"
-                    ? area
-                    : typeof area?.name === "string"
-                      ? area.name
-                      : "",
-                )
-                .filter(Boolean);
-              setGrowthAreas(names);
-              if (names.length > 0) {
-                setSelectedGrowthArea((current) => current || names[0]);
-              }
-            }
-          } catch (error) {
-            console.log("Growth area data parse error:", error);
-          }
-        }
+        await loadGrowthAreas();
 
         /*
          * HABITS
@@ -524,13 +568,15 @@ export default function HabitsScreen() {
           : null;
 
         const resolvedPlannerStartDate =
-          validSavedPlannerStartDate &&
-          !(
-            validSavedPlannerStartDate === todayKey &&
-            hasHistoricalDataBeforeToday
-          )
-            ? validSavedPlannerStartDate
-            : earliestExistingDataDate || todayKey;
+          loadedHabits.length === 0
+            ? todayKey
+            : validSavedPlannerStartDate &&
+                !(
+                  validSavedPlannerStartDate === todayKey &&
+                  hasHistoricalDataBeforeToday
+                )
+              ? validSavedPlannerStartDate
+              : earliestExistingDataDate || todayKey;
 
         setPlannerStartDate(resolvedPlannerStartDate);
 
@@ -548,7 +594,7 @@ export default function HabitsScreen() {
     };
 
     loadPlannerData();
-  }, []);
+  }, [loadGrowthAreas]);
 
   /*
    * =========================
@@ -694,9 +740,79 @@ export default function HabitsScreen() {
 
     setPeriod(value);
 
-    if (Number(newEndDay) > value) {
+    /*
+     * When there are no habits, selecting a planning period
+     * starts the next planner window from today.
+     *
+     * Once habits exist, changing 15/30/60/90 days only changes
+     * the visible window and does not silently move existing history.
+     */
+    if (habits.length === 0) {
+      setPlannerStartDate(getDateKey(new Date()));
+    }
+
+    if (Number(newEndDay) > value || habits.length === 0) {
       setNewEndDay(String(value));
     }
+  };
+
+  const startPlannerFromToday = () => {
+    const todayKey = getDateKey(new Date());
+
+    setPlannerStartDate(todayKey);
+    setNewStartDay("1");
+    setNewEndDay(String(period));
+
+    Alert.alert(
+      "Planner started",
+      `Day 1 is now ${new Date().toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })}. Your ${period}-day planner now runs from today.`,
+    );
+  };
+
+  const getCurrentPlannerDay = () => {
+    if (!plannerStartDate) return 1;
+
+    const start = parseDateKey(plannerStartDate);
+    start.setHours(0, 0, 0, 0);
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const difference = Math.floor(
+      (today.getTime() - start.getTime()) / (24 * 60 * 60 * 1000),
+    );
+
+    if (difference < 0) return 1;
+
+    return difference + 1;
+  };
+
+  const openAddHabitForCurrentPlanner = () => {
+    if (!plannerStartDate) {
+      startPlannerFromToday();
+      setNewStartDay("1");
+      setNewEndDay(String(period));
+      setShowAddHabit(true);
+      return;
+    }
+
+    const currentDay = getCurrentPlannerDay();
+
+    if (currentDay > period) {
+      Alert.alert(
+        "Planner finished",
+        "This planner has reached its final day. Start a new planner from today before adding another habit.",
+      );
+      return;
+    }
+
+    setNewStartDay(String(currentDay));
+    setNewEndDay(String(period));
+    setShowAddHabit(true);
   };
 
   /*
@@ -906,6 +1022,7 @@ export default function HabitsScreen() {
 
       emoji:
         customEmoji.trim() ||
+        growthAreas.find((area) => area.name === selectedGrowthArea)?.emoji ||
         DEFAULT_GROWTH_AREA_EMOJIS[selectedGrowthArea] ||
         "✨",
 
@@ -1024,7 +1141,13 @@ export default function HabitsScreen() {
 
           <Pressable
             style={styles.addCircle}
-            onPress={() => setShowAddHabit((current) => !current)}
+            onPress={() => {
+              if (showAddHabit) {
+                setShowAddHabit(false);
+              } else {
+                openAddHabitForCurrentPlanner();
+              }
+            }}
           >
             <Text style={styles.addCircleText}>{showAddHabit ? "×" : "+"}</Text>
           </Pressable>
@@ -1095,6 +1218,34 @@ export default function HabitsScreen() {
               </Pressable>
             ))}
           </ScrollView>
+
+          <View style={styles.plannerActions}>
+            <Pressable
+              style={styles.secondaryPlannerButton}
+              onPress={startPlannerFromToday}
+            >
+              <Text style={styles.secondaryPlannerButtonText}>
+                Start Habit Planner from Today
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.primaryPlannerButton}
+              onPress={openAddHabitForCurrentPlanner}
+            >
+              <Text style={styles.primaryPlannerButtonText}>
+                + Add New Habit to Current Planner
+              </Text>
+            </Pressable>
+          </View>
+
+          <Text style={styles.plannerRangeText}>
+            {plannerStartDate
+              ? `${formatDate(parseDateKey(plannerStartDate))} → ${formatDate(
+                  addDays(parseDateKey(plannerStartDate), period - 1),
+                )}`
+              : "Starting today"}
+          </Text>
         </View>
 
         {/* HABIT BOARD */}
@@ -1429,28 +1580,27 @@ export default function HabitsScreen() {
               >
                 {growthAreas.map((area) => (
                   <Pressable
-                    key={area}
+                    key={area.name}
                     onPress={() => {
-                      setSelectedGrowthArea(area);
+                      setSelectedGrowthArea(area.name);
                       setCustomEmoji("");
                     }}
                     style={[
                       styles.frequencyChip,
-                      selectedGrowthArea === area && styles.frequencyChipActive,
+                      selectedGrowthArea === area.name &&
+                        styles.frequencyChipActive,
                     ]}
                   >
-                    <Text style={styles.growthAreaEmoji}>
-                      {DEFAULT_GROWTH_AREA_EMOJIS[area] || "✨"}
-                    </Text>
+                    <Text style={styles.growthAreaEmoji}>{area.emoji}</Text>
 
                     <Text
                       style={[
                         styles.frequencyText,
-                        selectedGrowthArea === area &&
+                        selectedGrowthArea === area.name &&
                           styles.frequencyTextActive,
                       ]}
                     >
-                      {area}
+                      {area.name}
                     </Text>
                   </Pressable>
                 ))}
@@ -1466,7 +1616,13 @@ export default function HabitsScreen() {
               onChangeText={setCustomEmoji}
               placeholder={
                 selectedGrowthArea
-                  ? `Default: ${DEFAULT_GROWTH_AREA_EMOJIS[selectedGrowthArea] || "✨"} • Type your own if you want`
+                  ? `Default: ${
+                      growthAreas.find(
+                        (area) => area.name === selectedGrowthArea,
+                      )?.emoji ||
+                      DEFAULT_GROWTH_AREA_EMOJIS[selectedGrowthArea] ||
+                      "✨"
+                    } • Type your own if you want`
                   : "Type your own emoji, e.g. 🚀"
               }
               placeholderTextColor={colors.textMuted}
@@ -1787,6 +1943,56 @@ const createStyles = (colors: NexaColors) =>
 
     periodChipTextActive: {
       color: colors.surface,
+    },
+
+    plannerActions: {
+      flexDirection: "row",
+      gap: 8,
+      marginTop: 14,
+    },
+
+    secondaryPlannerButton: {
+      flex: 1,
+      minHeight: 42,
+      paddingHorizontal: 10,
+      borderRadius: 13,
+      backgroundColor: colors.surfaceSecondary,
+      borderWidth: 1,
+      borderColor: colors.border,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+
+    secondaryPlannerButtonText: {
+      fontSize: 10,
+      fontWeight: "800",
+      color: colors.text,
+      textAlign: "center",
+    },
+
+    primaryPlannerButton: {
+      flex: 1.25,
+      minHeight: 42,
+      paddingHorizontal: 10,
+      borderRadius: 13,
+      backgroundColor: colors.accent,
+      justifyContent: "center",
+      alignItems: "center",
+    },
+
+    primaryPlannerButtonText: {
+      fontSize: 10,
+      fontWeight: "800",
+      color: colors.surface,
+      textAlign: "center",
+    },
+
+    plannerRangeText: {
+      marginTop: 9,
+      fontSize: 10,
+      fontWeight: "700",
+      color: colors.textMuted,
+      textAlign: "center",
     },
 
     /* BOARD */

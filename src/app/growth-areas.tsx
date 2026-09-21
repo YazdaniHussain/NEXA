@@ -1,17 +1,17 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useMemo, useState } from "react";
 import {
-    Alert,
-    KeyboardAvoidingView,
-    Modal,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
 import { useNexaTheme } from "../constants/NexaTheme";
 
@@ -65,34 +65,78 @@ export default function GrowthAreasScreen() {
 
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  useEffect(() => {
-    loadAreas();
-  }, []);
-
-  const loadAreas = async () => {
+  const loadAreas = useCallback(async () => {
     try {
       const stored = await AsyncStorage.getItem(STORAGE_KEY);
 
-      if (stored) {
-        const parsed = JSON.parse(stored);
-
-        if (Array.isArray(parsed)) {
-          setAreas(parsed);
-        }
-      } else {
+      if (!stored) {
         setAreas(DEFAULT_AREAS);
         await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_AREAS));
+        return;
       }
+
+      const parsed: unknown = JSON.parse(stored);
+
+      if (!Array.isArray(parsed)) {
+        setAreas([]);
+        return;
+      }
+
+      const normalizedAreas = parsed
+        .map((item, index): GrowthArea | null => {
+          if (!item || typeof item !== "object") {
+            return null;
+          }
+
+          const candidate = item as Partial<GrowthArea>;
+          const areaName =
+            typeof candidate.name === "string" ? candidate.name.trim() : "";
+          const areaEmoji =
+            typeof candidate.emoji === "string" && candidate.emoji.trim()
+              ? candidate.emoji
+              : "🎯";
+
+          if (!areaName) {
+            return null;
+          }
+
+          return {
+            id:
+              typeof candidate.id === "string" && candidate.id.trim()
+                ? candidate.id
+                : `legacy-${index}-${Date.now()}`,
+            name: areaName,
+            emoji: areaEmoji,
+          };
+        })
+        .filter((item): item is GrowthArea => item !== null);
+
+      setAreas(normalizedAreas);
     } catch {
       setAreas(DEFAULT_AREAS);
     } finally {
       setLoaded(true);
     }
-  };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAreas();
+    }, [loadAreas]),
+  );
 
   const persistAreas = async (nextAreas: GrowthArea[]) => {
-    setAreas(nextAreas);
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(nextAreas));
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(nextAreas));
+      setAreas(nextAreas);
+      return true;
+    } catch {
+      Alert.alert(
+        "Could not save",
+        "NEXA could not save this growth area. Please try again.",
+      );
+      return false;
+    }
   };
 
   const openAdd = () => {
@@ -122,7 +166,10 @@ export default function GrowthAreasScreen() {
         area.id === editingId ? { ...area, name: trimmedName, emoji } : area,
       );
 
-      await persistAreas(nextAreas);
+      const saved = await persistAreas(nextAreas);
+      if (!saved) {
+        return;
+      }
     } else {
       const newArea: GrowthArea = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -130,7 +177,10 @@ export default function GrowthAreasScreen() {
         emoji,
       };
 
-      await persistAreas([...areas, newArea]);
+      const saved = await persistAreas([...areas, newArea]);
+      if (!saved) {
+        return;
+      }
     }
 
     setShowEditor(false);
@@ -356,99 +406,111 @@ export default function GrowthAreasScreen() {
       >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
-            <View
-              style={[styles.modalHandle, { backgroundColor: colors.border }]}
-            />
-
-            <Text style={[styles.modalTitle, { color: colors.text }]}>
-              {editingId ? "Edit growth area" : "New growth area"}
-            </Text>
-
-            <Text
-              style={[styles.modalSubtitle, { color: colors.textSecondary }]}
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode={
+                Platform.OS === "ios" ? "interactive" : "on-drag"
+              }
+              contentContainerStyle={styles.modalScrollContent}
             >
-              Give this part of your life a name and an emoji.
-            </Text>
+              <View
+                style={[styles.modalHandle, { backgroundColor: colors.border }]}
+              />
 
-            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
-              NAME
-            </Text>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>
+                {editingId ? "Edit growth area" : "New growth area"}
+              </Text>
 
-            <TextInput
-              value={name}
-              onChangeText={setName}
-              placeholder="e.g. Music, Family, Business"
-              placeholderTextColor={colors.textMuted}
-              style={[
-                styles.input,
-                {
-                  color: colors.text,
-                  backgroundColor: colors.surfaceSecondary,
-                  borderColor: colors.border,
-                },
-              ]}
-              autoFocus
-              maxLength={40}
-              returnKeyType="done"
-              onSubmitEditing={saveArea}
-            />
+              <Text
+                style={[styles.modalSubtitle, { color: colors.textSecondary }]}
+              >
+                Give this part of your life a name and an emoji.
+              </Text>
 
-            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
-              ICON
-            </Text>
+              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
+                NAME
+              </Text>
 
-            <View style={styles.emojiGrid}>
-              {EMOJIS.map((item) => {
-                const selected = item === emoji;
-
-                return (
-                  <Pressable
-                    key={item}
-                    style={[
-                      styles.emojiOption,
-                      {
-                        backgroundColor: selected
-                          ? colors.accentSoft
-                          : colors.surfaceSecondary,
-                        borderColor: selected ? colors.accent : colors.border,
-                      },
-                    ]}
-                    onPress={() => setEmoji(item)}
-                  >
-                    <Text style={styles.emojiOptionText}>{item}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={styles.modalActions}>
-              <Pressable
+              <TextInput
+                value={name}
+                onChangeText={setName}
+                placeholder="e.g. Music, Family, Business"
+                placeholderTextColor={colors.textMuted}
                 style={[
-                  styles.cancelButton,
+                  styles.input,
                   {
+                    color: colors.text,
                     backgroundColor: colors.surfaceSecondary,
                     borderColor: colors.border,
                   },
                 ]}
-                onPress={() => setShowEditor(false)}
-              >
-                <Text style={[styles.cancelText, { color: colors.text }]}>
-                  Cancel
-                </Text>
-              </Pressable>
+                autoFocus
+                maxLength={40}
+                returnKeyType="done"
+                onSubmitEditing={saveArea}
+              />
 
-              <Pressable
-                style={[styles.saveButton, { backgroundColor: colors.accent }]}
-                onPress={saveArea}
-              >
-                <Text style={styles.saveText}>
-                  {editingId ? "Save changes" : "Add area"}
-                </Text>
-              </Pressable>
-            </View>
+              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
+                ICON
+              </Text>
+
+              <View style={styles.emojiGrid}>
+                {EMOJIS.map((item) => {
+                  const selected = item === emoji;
+
+                  return (
+                    <Pressable
+                      key={item}
+                      style={[
+                        styles.emojiOption,
+                        {
+                          backgroundColor: selected
+                            ? colors.accentSoft
+                            : colors.surfaceSecondary,
+                          borderColor: selected ? colors.accent : colors.border,
+                        },
+                      ]}
+                      onPress={() => setEmoji(item)}
+                    >
+                      <Text style={styles.emojiOptionText}>{item}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={styles.modalActions}>
+                <Pressable
+                  style={[
+                    styles.cancelButton,
+                    {
+                      backgroundColor: colors.surfaceSecondary,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                  onPress={() => setShowEditor(false)}
+                >
+                  <Text style={[styles.cancelText, { color: colors.text }]}>
+                    Cancel
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  style={[
+                    styles.saveButton,
+                    { backgroundColor: colors.accent },
+                  ]}
+                  onPress={saveArea}
+                >
+                  <Text style={styles.saveText}>
+                    {editingId ? "Save changes" : "Add area"}
+                  </Text>
+                </Pressable>
+              </View>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -706,11 +768,15 @@ const createStyles = (colors: ReturnType<typeof useNexaTheme>["colors"]) =>
     },
 
     modalCard: {
+      maxHeight: "92%",
+      borderTopLeftRadius: 30,
+      borderTopRightRadius: 30,
+    },
+
+    modalScrollContent: {
       paddingHorizontal: 18,
       paddingTop: 10,
       paddingBottom: 28,
-      borderTopLeftRadius: 30,
-      borderTopRightRadius: 30,
     },
 
     modalHandle: {

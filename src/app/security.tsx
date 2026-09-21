@@ -8,6 +8,7 @@ import {
   Alert,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -57,6 +58,13 @@ export default function SecurityScreen() {
 
     const loadSecuritySettings = async () => {
       try {
+        if (Platform.OS === "web") {
+          if (!mounted) return;
+          setAppLock(false);
+          setBiometric(false);
+          return;
+        }
+
         const [savedAppLock, savedBiometric] = await Promise.all([
           SecureStore.getItemAsync(APP_LOCK_KEY),
           SecureStore.getItemAsync(BIOMETRIC_KEY),

@@ -4,13 +4,13 @@ import { useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useMemo, useState } from "react";
 import {
-    ActivityIndicator,
-    Alert,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from "react-native";
 import { supabase } from "../../utils/supabase";
 import { NexaColors, useNexaTheme } from "../constants/NexaTheme";
@@ -654,6 +654,15 @@ const createStyles = (colors: NexaColors, isDark: boolean) =>
       color: colors.background,
       fontSize: 14,
       fontWeight: "900",
+    },
+
+    sectionLabel: {
+      color: colors.accent,
+      fontSize: 10,
+      fontWeight: "900",
+      letterSpacing: 1.4,
+      marginTop: 4,
+      marginBottom: 9,
     },
 
     infoCard: {

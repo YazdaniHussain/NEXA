@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "NEXA",
-    "slug": "NEXA",
+    "slug": "nexa",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -19,7 +19,6 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.anonymous.NEXA"
-      // "permissions": ["SCHEDULE_EXACT_ALARM"]
     },
     "web": {
       "output": "static",
@@ -42,6 +41,13 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "42b0fc62-3b56-4965-a19f-9092b5adada6"
+      }
+    },
+    "owner": "yazdani-hussains-team"
   }
 }
